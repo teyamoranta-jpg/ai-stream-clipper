@@ -168,6 +168,8 @@ Then hand the files over, both ways:
    Files.
 2. **Private gallery page**: `publish_files` (claude-artifacts) with `index.html`, every `.mp4` and `.jpg` from
    `deliver/` (`as` = the bare file name, `path` = absolute path), title "<streamer> clips", icon "video".
+   One call takes at most 64 MiB in all: publish index.html + all .jpg + 2 mp4s first, then add the other
+   mp4s two at a time with `slug` + `base_version` from the previous result (patch mode keeps earlier files).
    Then call **declare_capabilities** on that slug with `{"downloads": {}}` (and the version publish returned):
    the sandboxed page saves files only through that capability (iPhone app: share sheet -> Save Video).
    Give the user the link: it opens in the Claude app or Safari and plays inline.
