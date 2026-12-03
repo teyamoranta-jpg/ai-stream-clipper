@@ -56,7 +56,7 @@ def encoder_args(cfg: dict):
                 "-maxrate", "24M", "-bufsize", "48M", "-profile:v", "high", "-spatial-aq", "1"]
     if enc == "h264_videotoolbox":
         return ["-c:v", "h264_videotoolbox", "-b:v", "14M", "-profile:v", "high"]
-    return ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-profile:v", "high"]
+    return ["-c:v", "libx264", "-preset", cfg.get("x264_preset", "medium"), "-crf", "19", "-profile:v", "high"]
 
 
 def out_fps(section: Path) -> str:
@@ -263,7 +263,8 @@ def render_job(job: Path, cookies=None, cookies_file=None, only=None, facecam=No
             except RuntimeError:
                 if cfg.get("encoder", "libx264") != "libx264":
                     log("    hardware encoder failed, retrying with libx264")
-                    run(base + encoder_args({"encoder": "libx264"}) + tail, cwd=str(job))
+                    run(base + encoder_args({"encoder": "libx264", "x264_preset": cfg.get("x264_preset", "medium")})
+                        + tail, cwd=str(job))
                 else:
                     raise
             contact_sheet(mp4, cdir / "sheet.jpg", dur)

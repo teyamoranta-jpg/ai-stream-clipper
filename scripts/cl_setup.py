@@ -9,8 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from cl_common import (FONTS, IS_MAC, IS_WIN, YUNET, add_cuda_dll_dirs, load_config, log, run, save_config,
-                       which)
+from cl_common import (DEFAULT_OUT, FONTS, IS_CLOUD, IS_LINUX, IS_MAC, IS_WIN, YUNET, add_cuda_dll_dirs,
+                       load_config, log, run, save_config, which)
 
 PIP = {  # import name -> pip package
     "yt_dlp": "yt-dlp[default]",
@@ -26,6 +26,10 @@ def pip_install(pkgs):
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check"] + pkgs
     log("  pip install " + " ".join(pkgs))
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0 and "externally-managed-environment" in (r.stderr or ""):
+        # Debian/Ubuntu system Python (PEP 668), e.g. the Claude Code cloud container
+        r = subprocess.run(cmd + ["--break-system-packages"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace")
     if r.returncode != 0:
         log("  pip failed:\n" + r.stderr[-1500:])
     return r.returncode == 0
@@ -48,7 +52,11 @@ def install_ffmpeg():
         log("  installing ffmpeg with Homebrew...")
         subprocess.run(["brew", "install", "ffmpeg"])
     elif which("apt-get"):
-        subprocess.run(["sudo", "apt-get", "install", "-y", "ffmpeg"])
+        log("  installing ffmpeg with apt-get...")
+        sudo = [] if (hasattr(os, "geteuid") and os.geteuid() == 0) else ["sudo", "-n"]
+        env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+        subprocess.run(sudo + ["apt-get", "update", "-qq"], env=env)
+        subprocess.run(sudo + ["apt-get", "install", "-y", "-qq", "ffmpeg"], env=env)
 
 
 def ffmpeg_features():
@@ -72,6 +80,8 @@ def ffmpeg_features():
 
 
 def test_gpu_whisper():
+    if IS_LINUX and not which("nvidia-smi"):
+        return False, "no NVIDIA driver (CPU mode)"
     add_cuda_dll_dirs()
     try:
         import ctranslate2
@@ -94,9 +104,12 @@ def test_gpu_whisper():
     return False, (r.stderr or "")[-300:]
 
 
-def main(install: bool = True, force_cpu: bool = False, cookies_browser=None):
+def main(install: bool = True, force_cpu: bool = False, cookies_browser=None, cpu_model=None):
     log("AI Stream Clipper setup")
-    log(f"  system: {platform.system()} {platform.release()}, python {sys.version.split()[0]}")
+    log(f"  system: {platform.system()} {platform.release()}, python {sys.version.split()[0]}"
+        f"{', Claude Code cloud' if IS_CLOUD else ''}, {os.cpu_count()} CPU cores")
+    if IS_CLOUD:
+        force_cpu = True  # cloud containers have no GPU
     rows = []
     ok_all = True
     if sys.version_info < (3, 9):
@@ -135,7 +148,8 @@ def main(install: bool = True, force_cpu: bool = False, cookies_browser=None):
         js = which("deno") or which("node")
     rows.append(("JS runtime for YouTube (deno/node)", bool(js), js or "install deno: https://deno.com"))
     # GPU whisper
-    device, compute, model = "cpu", "int8", "small"
+    cpu_model = cpu_model or load_config().get("cpu_model") or "small"
+    device, compute, model = "cpu", "int8", cpu_model
     if not force_cpu and has_module("faster_whisper"):
         good, why = test_gpu_whisper()
         if not good and install and IS_WIN and ("cublas" in why.lower() or "cudnn" in why.lower()):
@@ -144,7 +158,9 @@ def main(install: bool = True, force_cpu: bool = False, cookies_browser=None):
         if good:
             device, compute, model = "cuda", "float16", "large-v3-turbo"
         rows.append(("NVIDIA GPU for transcription", good, "large-v3-turbo on GPU" if good else
-                     f"CPU mode, model 'small' ({why.strip().splitlines()[-1][:80] if why.strip() else 'no GPU'})"))
+                     f"CPU mode, model '{cpu_model}' ({why.strip().splitlines()[-1][:80] if why.strip() else 'no GPU'})"))
+    elif force_cpu:
+        rows.append((f"CPU transcription ({os.cpu_count()} threads, int8)", True, f"model '{cpu_model}', no CUDA"))
     # whisper model download
     if has_module("faster_whisper") and install:
         try:
@@ -160,8 +176,10 @@ def main(install: bool = True, force_cpu: bool = False, cookies_browser=None):
     rows.append(("caption fonts (Cyrillic)", fonts_ok, ""))
     ok_all &= YUNET.exists() and fonts_ok
     cfg = load_config()
-    cfg.update({"device": device, "compute_type": compute, "model": model, "cpu_model": "small",
-                "encoder": encoder or "libx264"})
+    cfg.update({"device": device, "compute_type": compute, "model": model, "cpu_model": cpu_model,
+                "cpu_threads": os.cpu_count() or 4, "encoder": encoder or "libx264",
+                # x264 preset: 'veryfast' keeps renders quick on the few cores of a cloud container
+                "x264_preset": "veryfast" if IS_CLOUD else cfg.get("x264_preset", "medium")})
     if cookies_browser:
         cfg["cookies_from_browser"] = cookies_browser
     save_config(cfg)
@@ -171,6 +189,7 @@ def main(install: bool = True, force_cpu: bool = False, cookies_browser=None):
     log("")
     if ok_all:
         log(f"READY. Transcription on {device.upper()} ({model}), encoder {cfg['encoder']}.")
+        log(f"Output folder: {DEFAULT_OUT}")
         log("Next: python -I scripts/clipper.py prepare <stream link>")
     else:
         log("NOT READY. Fix the [--] lines above (run setup again with --install).")

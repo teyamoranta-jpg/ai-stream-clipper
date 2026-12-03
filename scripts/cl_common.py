@@ -20,9 +20,35 @@ FONTS = ASSETS / "fonts"
 YUNET = ASSETS / "models" / "face_detection_yunet_2023mar.onnx"
 CONFIG_DIR = Path.home() / ".ai-stream-clipper"
 CONFIG_FILE = CONFIG_DIR / "config.json"
-DEFAULT_OUT = Path.home() / "StreamClipper"
 IS_WIN = platform.system() == "Windows"
 IS_MAC = platform.system() == "Darwin"
+IS_LINUX = platform.system() == "Linux"
+# Claude Code on the web / cloud sessions: ephemeral Linux container, no GPU, the user reaches files only
+# inside the project folder (Claude app, iPhone). Outputs go there instead of ~/StreamClipper.
+IS_CLOUD = os.environ.get("CLAUDE_CODE_REMOTE", "").lower() == "true" or bool(os.environ.get("CLIPPER_CLOUD"))
+
+
+def _default_out() -> Path:
+    env = os.environ.get("CLIPPER_OUT")
+    if env:
+        return Path(env).expanduser()
+    if IS_CLOUD:
+        return ROOT / "output"
+    return Path.home() / "StreamClipper"
+
+
+DEFAULT_OUT = _default_out()
+
+
+def _ffmpeg_proxy_env() -> None:
+    """ffmpeg's https:// (used by yt-dlp for HLS sections) only reads the lowercase `http_proxy` variable.
+    Behind an HTTPS-only proxy (the Claude Code cloud container) it would fail with 'Input/output error'."""
+    https_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+    if https_proxy and not os.environ.get("http_proxy"):
+        os.environ["http_proxy"] = https_proxy
+
+
+_ffmpeg_proxy_env()
 
 
 def utf8_console() -> None:
@@ -271,6 +297,10 @@ def ytdlp_call(action, cookies_from_browser=None, cookies_file=None):
         hint = ("YouTube asks to sign in ('confirm you are not a bot': too many downloads from this internet "
                 "connection, or an age-restricted video). Log into YouTube in Firefox and run the same command "
                 "with --cookies-from-browser firefox (or wait an hour and try again).")
+        if IS_CLOUD and not (cookies_from_browser or cookies_file):
+            hint = ("YouTube blocks downloads from cloud servers ('confirm you are not a bot'). Options: use a Twitch "
+                    "or Kick link; upload the video file and pass its path; or export a cookies.txt of a YouTube "
+                    "login (ideally a spare account) and run the same command with --cookies <path to cookies.txt>.")
         if cookies_from_browser or cookies_file:
             hint = "YouTube still asks to sign in with these cookies: log into YouTube in that browser first."
         raise RuntimeError(hint + " Details: " + str(e)[:160]) from None

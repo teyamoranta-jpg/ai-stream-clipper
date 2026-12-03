@@ -6,6 +6,7 @@ Commands (run with: python -I scripts/clipper.py <command> ...):
   check   JOB [--top 3]
   render  JOB [--only 1,3]
   report  JOB
+  deliver JOB [--max-mb 30]   (iPhone/phone hand-off: deliver/ folder with mp4s + index.html)
   sheet   VIDEO.mp4
 SOURCE = YouTube / Twitch / Kick VOD link or a local video file.
 """
@@ -139,6 +140,21 @@ def cmd_report(args):
     return 0
 
 
+def cmd_deliver(args):
+    import cl_deliver
+    job = Path(args.job).expanduser().resolve()
+    log(f"== deliver: {job.name}")
+    try:
+        out = cl_deliver.deliver(job, args.max_mb)
+    except SystemExit as e:
+        log(f"  FAILED: {e}")
+        return 1
+    for f in sorted(out.iterdir()):
+        log(f"  {f}")
+    log(f"DELIVERED {out}")
+    return 0
+
+
 def cmd_sheet(args):
     import cl_render
     from cl_common import media_duration
@@ -164,6 +180,8 @@ def main():
     p.add_argument("--no-install", action="store_true")
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--cookies-from-browser", default=None)
+    p.add_argument("--model", default=None,
+                   help="CPU whisper model: tiny / base / small (default) / medium / large-v3-turbo")
 
     p = sub.add_parser("prepare")
     p.add_argument("source", help="one stream link or local video file")
@@ -191,15 +209,20 @@ def main():
     p = sub.add_parser("report")
     p.add_argument("job")
 
+    p = sub.add_parser("deliver")
+    p.add_argument("job")
+    p.add_argument("--max-mb", type=float, default=30.0,
+                   help="largest mp4 to hand over (artifact pages take up to 32 MiB per file)")
+
     p = sub.add_parser("sheet")
     p.add_argument("video")
 
     args = ap.parse_args()
     if args.cmd == "setup":
         import cl_setup
-        return 0 if cl_setup.main(not args.no_install, args.cpu, args.cookies_from_browser) else 1
+        return 0 if cl_setup.main(not args.no_install, args.cpu, args.cookies_from_browser, args.model) else 1
     return {"prepare": cmd_prepare, "check": cmd_check, "render": cmd_render,
-            "report": cmd_report, "sheet": cmd_sheet}[args.cmd](args)
+            "report": cmd_report, "deliver": cmd_deliver, "sheet": cmd_sheet}[args.cmd](args)
 
 
 if __name__ == "__main__":

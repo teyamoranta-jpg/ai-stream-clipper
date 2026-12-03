@@ -39,6 +39,20 @@ Clips land in the `StreamClipper` folder in your home folder: the `.mp4`, the po
 YouTube says "confirm you're not a bot" (happens after many downloads) or the stream is age-restricted?
 Log into YouTube in Firefox and tell Claude: "use my Firefox cookies".
 
+## Claude Code in the cloud (web / iPhone app)
+
+The project also works as a cloud session of Claude Code (Linux container, CPU only, no CUDA). The skill is
+registered in `.claude/skills/ai-stream-clipper/`, so open the repository in Claude Code on the web or in the
+iPhone app and say **set up the clipper**, then **clip this stream <Twitch or Kick link>**.
+
+- The environment needs unrestricted network access (speech model from Hugging Face, video CDNs).
+- Transcription runs on the CPU with the `small` model: about 4 minutes per hour of stream on 4 cores.
+- YouTube blocks cloud servers ("confirm you're not a bot"): use Twitch / Kick links, upload the video file,
+  or pass a `cookies.txt` with `--cookies`.
+- Clips land in `output/` inside the project. `clipper.py deliver <job>` makes iPhone-ready MP4s and a gallery
+  page; Claude sends the MP4s to the app (tap → Share → Save Video) and publishes a private page with Download
+  buttons.
+
 ## Free, no subscription (Ollama)
 
 You can run Claude Code on a free local model: install [Ollama](https://ollama.com), download a model that

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cl_common import (CONFIG_DIR, Timer, add_cuda_dll_dirs, fmt_ts, lang_strings, load_config, log,
+from cl_common import (CONFIG_DIR, IS_CLOUD, Timer, add_cuda_dll_dirs, fmt_ts, lang_strings, load_config, log,
                        write_json, write_text)
 
 
@@ -57,7 +57,7 @@ def read_wav(path: Path) -> np.ndarray:
 
 def pick_device(force_cpu=False):
     cfg = load_config()
-    if force_cpu:
+    if force_cpu or IS_CLOUD:  # cloud containers have no CUDA
         return "cpu", "int8", cfg.get("cpu_model", "small")
     dev = cfg.get("device")
     if dev == "cuda":
@@ -78,6 +78,9 @@ def pick_device(force_cpu=False):
 def load_model(device, compute, name):
     add_cuda_dll_dirs()
     from faster_whisper import WhisperModel
+    if device == "cpu":
+        threads = int(load_config().get("cpu_threads") or os.cpu_count() or 4)
+        return WhisperModel(name, device="cpu", compute_type=compute, cpu_threads=threads, num_workers=1)
     return WhisperModel(name, device=device, compute_type=compute)
 
 
