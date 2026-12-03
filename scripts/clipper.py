@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cl_common import (DEFAULT_OUT, Timer, fmt_dur, fmt_ts, log, read_json, slug, utf8_console,  # noqa: E402
                        write_json)
 
-MAX_TOP = 3  # clips per stream in this version
+MAX_TOP = 5  # clips per stream
 
 
 def job_dir_for(meta: dict, out: Path) -> Path:
@@ -187,8 +187,8 @@ def main():
     p.add_argument("source", help="one stream link or local video file")
     p.add_argument("--out", default=str(DEFAULT_OUT))
     p.add_argument("--lang", default="auto", help="auto, en, ru, ... (language of the stream)")
-    p.add_argument("--top", type=int, default=MAX_TOP, choices=range(1, MAX_TOP + 1), metavar="1-3",
-                   help="clips per stream (1-3)")
+    p.add_argument("--top", type=int, default=MAX_TOP, choices=range(1, MAX_TOP + 1), metavar="1-5",
+                   help="clips per stream (1-5)")
     p.add_argument("--chunk-minutes", type=int, default=10)
     p.add_argument("--read-all", action="store_true", help="mark every chunk READ FIRST (thorough, more tokens)")
     p.add_argument("--cpu", action="store_true")
@@ -196,7 +196,7 @@ def main():
 
     p = sub.add_parser("check")
     p.add_argument("job")
-    p.add_argument("--top", type=int, default=None, choices=range(1, MAX_TOP + 1), metavar="1-3")
+    p.add_argument("--top", type=int, default=None, choices=range(1, MAX_TOP + 1), metavar="1-5")
 
     p = sub.add_parser("render")
     p.add_argument("job")
