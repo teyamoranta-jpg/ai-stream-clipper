@@ -286,6 +286,10 @@ def render_job(job: Path, cookies=None, cookies_file=None, only=None, facecam=No
     tm = meta.setdefault("timings", {})
     tm["render_finished"] = time.time()
     tm["render_sec"] = round(t(), 1)
+    if only:  # --only re-renders some clips: keep the other clips' entries
+        redone = {r["order"] for r in results}
+        results = sorted([c for c in meta.get("clips", []) if c.get("order") not in redone] + results,
+                         key=lambda r: r["order"])
     meta["clips"] = results
     meta["candidates_total"] = chk.get("candidates_total")
     write_json(job / "job.json", meta)
