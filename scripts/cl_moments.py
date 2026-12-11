@@ -52,7 +52,7 @@ def check(job: Path, top_n: int = 3, min_len: float = 15, max_len: float = 60):
     errors, warns, out = [], [], []
     if not m:
         return ["moments.json not found or empty"], [], None
-    top_n = max(1, min(5, int(top_n or 3)))   # up to 5 clips per stream
+    top_n = max(1, min(10, int(top_n or 3)))   # up to 10 clips per stream
     cands = m.get("candidates") or []
     picks = m.get("picks") or []
     if not picks:

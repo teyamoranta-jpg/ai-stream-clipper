@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cl_common import (DEFAULT_OUT, Timer, fmt_dur, fmt_ts, log, read_json, slug, utf8_console,  # noqa: E402
                        write_json)
 
-MAX_TOP = 5  # clips per stream
+MAX_TOP = 10  # clips per stream
 
 
 def job_dir_for(meta: dict, out: Path) -> Path:
@@ -40,7 +40,7 @@ def cmd_prepare_one(src, args) -> Path:
     t = Timer()
     started = time.time()
     log(f"== prepare: {src}")
-    meta = cl_fetch.probe_source(src, args.cookies_from_browser, args.cookies)
+    meta = cl_fetch.probe_source(src, args.cookies_from_browser, args.cookies, args.allow_live)
     job = job_dir_for(meta, Path(args.out).expanduser().resolve())
     job.mkdir(parents=True, exist_ok=True)
     (job / "media").mkdir(exist_ok=True)
@@ -187,16 +187,18 @@ def main():
     p.add_argument("source", help="one stream link or local video file")
     p.add_argument("--out", default=str(DEFAULT_OUT))
     p.add_argument("--lang", default="auto", help="auto, en, ru, ... (language of the stream)")
-    p.add_argument("--top", type=int, default=MAX_TOP, choices=range(1, MAX_TOP + 1), metavar="1-5",
-                   help="clips per stream (1-5)")
+    p.add_argument("--top", type=int, default=MAX_TOP, choices=range(1, MAX_TOP + 1), metavar="1-10",
+                   help="clips per stream (1-10)")
     p.add_argument("--chunk-minutes", type=int, default=10)
     p.add_argument("--read-all", action="store_true", help="mark every chunk READ FIRST (thorough, more tokens)")
     p.add_argument("--cpu", action="store_true")
+    p.add_argument("--allow-live", action="store_true",
+                   help="Twitch stream still live: clip what is recorded so far")
     cookies(p)
 
     p = sub.add_parser("check")
     p.add_argument("job")
-    p.add_argument("--top", type=int, default=None, choices=range(1, MAX_TOP + 1), metavar="1-5")
+    p.add_argument("--top", type=int, default=None, choices=range(1, MAX_TOP + 1), metavar="1-10")
 
     p = sub.add_parser("render")
     p.add_argument("job")

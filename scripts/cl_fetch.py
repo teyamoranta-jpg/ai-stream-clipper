@@ -24,7 +24,55 @@ def platform_of(url: str) -> str:
     return "other"
 
 
-def probe_source(src: str, cookies=None, cookies_file=None) -> dict:
+# ---------- streams that are still live (Twitch "EVENT" playlists) ----------
+
+def _fetch_text(url: str) -> str:
+    import urllib.request
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _hls_segments(url: str):
+    """[(duration, absolute segment url)] of an HLS media playlist as it is right now."""
+    from urllib.parse import urljoin
+    segs, dur = [], None
+    for line in _fetch_text(url).splitlines():
+        line = line.strip()
+        if line.startswith("#EXTINF:"):
+            dur = float(line[8:].split(",")[0])
+        elif line and not line.startswith("#") and dur is not None:
+            segs.append((dur, urljoin(url, line)))
+            dur = None
+    if not segs:
+        raise RuntimeError("The live recording's playlist has no segments yet")
+    return segs
+
+
+def _write_vod_playlist(segs, path: Path) -> None:
+    """A finished (ENDLIST) copy of a growing live playlist: ffmpeg can seek in it and stops at its end."""
+    top = int(max(d for d, _ in segs)) + 1
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{top}", "#EXT-X-PLAYLIST-TYPE:VOD",
+             "#EXT-X-MEDIA-SEQUENCE:0"]
+    for d, u in segs:
+        lines += [f"#EXTINF:{d:.3f},", u]
+    lines.append("#EXT-X-ENDLIST")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+HLS_IN = ["-protocol_whitelist", "file,http,https,httpproxy,tcp,tls,crypto"]
+
+
+def _live_formats(info: dict, max_height: int = 1440):
+    fmts = [f for f in info.get("formats") or [] if (f.get("protocol") or "").startswith("m3u8")]
+    audio = next((f for f in fmts if f.get("vcodec") == "none"), None)
+    vids = [f for f in fmts if f.get("vcodec") not in (None, "none") and (f.get("height") or 0) <= max_height]
+    video = max(vids, key=lambda f: ((f.get("height") or 0), f.get("tbr") or 0), default=None)
+    if not video:
+        raise SystemExit("No video format found for this live recording.")
+    return (audio or video)["url"], video["url"]
+
+
+def probe_source(src: str, cookies=None, cookies_file=None, allow_live: bool = False) -> dict:
     """Metadata for a URL (via yt-dlp) or a local file (via ffprobe)."""
     if not is_url(src):
         p = Path(src).expanduser().resolve()
@@ -42,9 +90,18 @@ def probe_source(src: str, cookies=None, cookies_file=None) -> dict:
     if info.get("_type") == "playlist" and info.get("entries"):
         info = next(e for e in info["entries"] if e)
     plat = platform_of(info.get("webpage_url") or src)
+    live = {}
     if info.get("live_status") == "is_live":
-        raise SystemExit("This stream is still live. Wait until it ends and the VOD is available.")
-    return {
+        if not allow_live:
+            raise SystemExit("This stream is still live. Wait until it ends and the VOD is available, "
+                             "or run prepare with --allow-live to clip what is recorded so far.")
+        if plat != "twitch":
+            raise SystemExit("--allow-live works with Twitch VODs of a stream in progress only.")
+        a_url, v_url = _live_formats(info)
+        recorded = sum(d for d, _ in _hls_segments(a_url))
+        live = {"live_snapshot": True, "hls_audio": a_url, "hls_video": v_url, "duration": recorded}
+        log(f"  live stream: clipping the first {recorded / 3600:.1f} h recorded so far")
+    meta = {
         "kind": "url", "url": info.get("webpage_url") or src, "platform": plat,
         "id": info.get("id") or slug(src, 30), "title": info.get("title") or "",
         "channel": info.get("channel") or info.get("uploader") or "",
@@ -52,6 +109,8 @@ def probe_source(src: str, cookies=None, cookies_file=None) -> dict:
         "height": info.get("height"), "fps": info.get("fps"), "age_limit": info.get("age_limit"),
         "was_live": info.get("was_live"), "language": info.get("language"),
     }
+    meta.update(live)
+    return meta
 
 
 def _find_downloaded(folder: Path, stem: str):
@@ -71,6 +130,23 @@ def download_audio(job: Path, meta: dict, cookies=None, cookies_file=None) -> Pa
         return wav
     if meta["kind"] == "file":
         src = Path(meta["path"])
+    elif meta.get("live_snapshot"):
+        t = Timer()
+        segs = _hls_segments(meta["hls_audio"])
+        total = meta.get("duration") or sum(d for d, _ in segs)
+        keep, acc = [], 0.0
+        for d, u in segs:  # only what was recorded when prepare started
+            if acc >= total:
+                break
+            keep.append((d, u))
+            acc += d
+        pl = media / "audio_live.m3u8"
+        _write_vod_playlist(keep, pl)
+        log(f"  audio: downloading {len(keep)} segments of the live recording...")
+        run([ffmpeg(), "-v", "error", "-y"] + HLS_IN + ["-i", str(pl), "-vn", "-ac", "1", "-ar", "16000",
+             "-c:a", "pcm_s16le", str(wav)])
+        log(f"  audio: done in {t():.0f} s")
+        return wav
     else:
         src = _find_downloaded(media, "audio")
         if not src:
@@ -100,6 +176,8 @@ def download_section(job: Path, meta: dict, start: float, end: float, out_stem: 
     existing = _find_downloaded(out_stem.parent, out_stem.name)
     if existing:
         return existing
+    if meta.get("live_snapshot"):
+        return _live_section(meta, start, end, out_stem)
     import yt_dlp
     from yt_dlp.utils import download_range_func
     extra = {
@@ -129,3 +207,31 @@ def download_section(job: Path, meta: dict, start: float, end: float, out_stem: 
     if not p:
         raise RuntimeError(f"Section download failed: {last}")
     return p
+
+
+def _live_section(meta: dict, start: float, end: float, out_stem: Path) -> Path:
+    """[start, end] of a stream that is still live: only the segments that cover it."""
+    start = max(0.0, start)
+    segs, keep, t0, acc = _hls_segments(meta["hls_video"]), [], None, 0.0
+    for d, u in segs:
+        if acc + d > start and acc < end:
+            if t0 is None:
+                t0 = acc
+            keep.append((d, u))
+        acc += d
+    if not keep:
+        raise RuntimeError(f"Section {start:.0f}-{end:.0f} s is not in the live recording yet")
+    pl = out_stem.with_name(out_stem.name + "_live.m3u8")  # not 'stem.*': _find_downloaded must not pick it
+    _write_vod_playlist(keep, pl)
+    out = Path(str(out_stem) + ".mkv")
+    last = None
+    for _ in range(3):
+        try:
+            run([ffmpeg(), "-v", "error", "-y"] + HLS_IN + ["-ss", f"{start - t0:.3f}", "-i", str(pl),
+                 "-t", f"{end - start:.3f}", "-c", "copy", str(out)])
+            pl.unlink(missing_ok=True)
+            return out
+        except RuntimeError as e:  # network hiccups
+            last = e
+            time.sleep(3)
+    raise RuntimeError(f"Section download failed: {last}")

@@ -43,8 +43,10 @@ section above. Never use cookies without the user's go-ahead.
 
 ## 1. Input
 
-- One link (YouTube, Twitch, Kick VOD) or one local video file. Live streams must end first.
-- Clips per stream: 3 by default, at most 3 (`--top 1..3`). Under 20 min of stream: 1-2 clips.
+- One link (YouTube, Twitch, Kick VOD) or one local video file. Live streams must end first, unless the
+  user wants the part recorded so far: then (Twitch only) add `--allow-live` to `prepare`. It snapshots the
+  growing recording at that moment; anything streamed later is not in the job.
+- Clips per stream: 3 by default, up to 10 (`--top 1..10`). Under 20 min of stream: 1-2 clips.
   Clips x length must fit easily into the stream.
 
 ## 2. Prepare: audio, transcript, signals, chunks
